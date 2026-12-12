@@ -46,6 +46,26 @@ public sealed class SuggestionContext
 
     public bool ParagraphStartKnown { get; private init; }
 
+    // False when the text may begin in the middle of a word (the caret was moved and the field text is unknown).
+    public bool StartsAtWordBoundary { get; private init; }
+
+    // A word touching the start of the known text may really be longer: replacing it would cut it.
+    public bool WordStartIsKnown => WordStart > 0 || StartsAtWordBoundary;
+
+    // End of the first word of the text; findings before it are unreliable when the start is not a word boundary.
+    public int FirstWordEnd
+    {
+        get
+        {
+            var index = 0;
+            while (index < Text.Length && !char.IsWhiteSpace(Text[index]))
+            {
+                index++;
+            }
+            return index;
+        }
+    }
+
     // Words between the sentence start and the caret.
     public int SentenceWordCount { get; private init; }
 
@@ -70,7 +90,7 @@ public sealed class SuggestionContext
 
     public static SuggestionContext Analyze(string typed, bool paragraphStartKnown)
     {
-        return Analyze(TextSnapshot.FromTyping(typed, paragraphStartKnown));
+        return Analyze(TextSnapshot.FromTyping(typed, paragraphStartKnown ? BufferOrigin.ParagraphStart : BufferOrigin.FieldEntered));
     }
 
     public static SuggestionContext Analyze(TextSnapshot snapshot)
@@ -120,6 +140,7 @@ public sealed class SuggestionContext
             SentenceEnd = FindSentenceEnd(text, caret),
             SentenceStartIsKnown = afterTerminator || snapshot.ParagraphStartKnown,
             ParagraphStartKnown = snapshot.ParagraphStartKnown,
+            StartsAtWordBoundary = snapshot.StartsAtWordBoundary,
             SentenceWordCount = CountWords(text, sentenceStart, caret),
             ParagraphWordCount = CountWords(text, 0, text.Length)
         };

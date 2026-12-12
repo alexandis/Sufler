@@ -14,7 +14,7 @@ Sufler is a background Windows program that works in any application — text ed
 
 ## Building
 
-1. Open `Sufler.sln` in Visual Studio 2026, choose **Release** and build.
+1. Open `Sufler.slnx` in Visual Studio 2026, choose **Release** and build.
 2. Or build a single executable without the bundled runtime:
 
    ```

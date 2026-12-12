@@ -30,8 +30,9 @@ public static class GrammarSuggestionBuilder
     )
     {
         var text = context.Text;
+        var reliableFrom = context.StartsAtWordBoundary ? 0 : context.FirstWordEnd;
         var findings = matches
-            .Where(match => IsUsable(match, text.Length))
+            .Where(match => IsUsable(match, text.Length) && match.Offset >= reliableFrom)
             .Select(match => (Match: match, Key: KeyOf(text, match)))
             .Where(finding => !memory.IsDismissed(finding.Key))
             .Where(finding => !focusOnWord || Overlaps(finding.Match, context.WordStart, context.WordEnd))
@@ -43,7 +44,7 @@ public static class GrammarSuggestionBuilder
         var items = new List<Suggestion>();
         if (findings.Count > 1)
         {
-            items.Add(FixAll(text, findings.Select(finding => finding.Match).ToList()));
+            items.Add(FixAll(text, context.Caret, findings.Select(finding => finding.Match).ToList()));
         }
         var ordered = findings
             .OrderBy(finding => Priority(finding.Match, context))
@@ -115,7 +116,8 @@ public static class GrammarSuggestionBuilder
         return Overlaps(match, context.SentenceStart, context.SentenceEnd) ? 1 : 2;
     }
 
-    private static Suggestion FixAll(string text, List<GrammarMatch> matches)
+    // The caret keeps its place between the fixes: it shifts by the fixes before it.
+    private static Suggestion FixAll(string text, int caret, List<GrammarMatch> matches)
     {
         var sorted = matches.OrderBy(match => match.Offset).ToList();
         var start = sorted[0].Offset;
@@ -123,14 +125,25 @@ public static class GrammarSuggestionBuilder
         var builder = new StringBuilder();
         var position = start;
         var applied = 0;
+        var shift = 0;
+        int? caretInsideFix = null;
         foreach (var match in sorted)
         {
             if (match.Offset < position)
             {
                 continue;
             }
+            var replacement = match.Replacements[0];
             builder.Append(text, position, match.Offset - position);
-            builder.Append(match.Replacements[0]);
+            builder.Append(replacement);
+            if (match.Offset + match.Length <= caret)
+            {
+                shift += replacement.Length - match.Length;
+            }
+            else if (match.Offset < caret)
+            {
+                caretInsideFix = match.Offset + shift + replacement.Length;
+            }
             position = match.Offset + match.Length;
             applied++;
         }
@@ -138,7 +151,8 @@ public static class GrammarSuggestionBuilder
         var corrected = builder.ToString();
         return new Suggestion(Preview(corrected), $"Fix all ({applied})", SuggestionKind.Grammar, start, end, corrected)
         {
-            CaretToEnd = false
+            CaretToEnd = false,
+            CaretAfter = caretInsideFix ?? caret + shift
         };
     }
 

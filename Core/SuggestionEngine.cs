@@ -26,7 +26,7 @@ public static class SuggestionEngine
         {
             return [];
         }
-        if (context.WordIsInToken)
+        if (context.WordIsInToken || !context.WordStartIsKnown)
         {
             return [];
         }
@@ -80,7 +80,11 @@ public static class SuggestionEngine
         {
             return [];
         }
-        if (context.Trailing.Length > MaxTrailingForPreviousWord || context.WordIsInToken || dictionary.IsCorrect(word))
+        if (context.Trailing.Length > MaxTrailingForPreviousWord || context.WordIsInToken || !context.WordStartIsKnown)
+        {
+            return [];
+        }
+        if (dictionary.IsCorrect(word))
         {
             return [];
         }

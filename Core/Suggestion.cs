@@ -14,6 +14,9 @@ public sealed record Suggestion(string Display, string Hint, SuggestionKind Kind
 
     // Word replacements leave the caret after the new word; grammar fixes keep it where it was.
     public bool CaretToEnd { get; init; } = true;
+
+    // Exact caret position in the new text, for replacements that combine several fixes.
+    public int? CaretAfter { get; init; }
 }
 
 // IncludeAlternatives: also offer similar words for a correctly spelled word (the user clicked on it).

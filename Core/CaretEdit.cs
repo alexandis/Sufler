@@ -20,7 +20,8 @@ public readonly record struct CaretEdit(int MoveBefore, int Backspaces, string I
         string replacement,
         bool caretToEnd,
         out string newText,
-        out int newCaret
+        out int newCaret,
+        int? explicitCaret = null
     )
     {
         var oldElements = TextElements.Split(text[start..end]);
@@ -42,7 +43,11 @@ public readonly record struct CaretEdit(int MoveBefore, int Backspaces, string I
         var insert = string.Concat(newElements.Skip(prefix).Take(newElements.Count - prefix - suffix));
         newText = string.Concat(text.AsSpan(0, editStart), insert, text.AsSpan(editEnd));
         var delta = insert.Length - (editEnd - editStart);
-        if (caretToEnd)
+        if (explicitCaret is int target)
+        {
+            newCaret = target;
+        }
+        else if (caretToEnd)
         {
             newCaret = start + replacement.Length;
         }

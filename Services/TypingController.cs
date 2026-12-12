@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
-using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
@@ -23,6 +22,7 @@ internal sealed class TypingController : IDisposable
 {
     private const int LongInsertLength = 200;
     private const int ModifierWaitSteps = 40;
+    private static readonly TimeSpan FieldRetryDelay = TimeSpan.FromMilliseconds(150);
     private static readonly string[] UnknownSentenceStartRules = ["UPPERCASE_SENTENCE_START"];
 
     private readonly DictionaryManager _dictionaries;
@@ -32,10 +32,11 @@ internal sealed class TypingController : IDisposable
     private readonly MouseHook _mouseHook = new();
     private readonly ForegroundWatcher _foregroundWatcher = new();
     private readonly KeyTranslator _translator = new();
-    private readonly TextBuffer _buffer = new();
+    private readonly TypingTracker _tracker = new();
     private readonly GrammarMemory _grammarMemory = new();
     private readonly System.Windows.Forms.Timer _timer = new();
     private readonly HashSet<uint> _swallowedKeyUps = [];
+    private readonly HashSet<string> _loggedFieldStates = new(StringComparer.Ordinal);
     private readonly Dictionary<uint, string> _processNames = [];
     private readonly Dictionary<string, char> _apostropheStyles = new(StringComparer.Ordinal);
     private readonly int _ownProcessId = Environment.ProcessId;
@@ -48,9 +49,8 @@ internal sealed class TypingController : IDisposable
     private string? _targetProcessName;
     private bool _capsLock;
     private bool _capsHeld;
-    private char? _pendingDeadKey;
-    private bool _autoSpacePending;
-    private Trigger _pendingTrigger;
+    private bool _mouseMovedCaret;
+    private SuggestionTrigger _pendingTrigger;
     private CancellationTokenSource? _requestCancellation;
     private IReadOnlyList<Suggestion> _items = [];
     private IReadOnlyList<string> _itemsGrammarKeys = [];
@@ -73,12 +73,6 @@ internal sealed class TypingController : IDisposable
         _foregroundWatcher.Changed = OnForegroundChanged;
     }
 
-    private enum Trigger
-    {
-        Typing,
-        Click
-    }
-
     // Language code (or null) and raw keyboard layout of the focused window.
     public event Action<string?, IntPtr>? LanguageChanged;
 
@@ -98,7 +92,7 @@ internal sealed class TypingController : IDisposable
         // Forces language and exclusion checks to be redone on the next key press.
         _layout = IntPtr.Zero;
         _foregroundWindow = IntPtr.Zero;
-        ResetBuffer(false);
+        ResetBuffer(BufferOrigin.FieldEntered);
     }
 
     public void Dispose()
@@ -138,6 +132,7 @@ internal sealed class TypingController : IDisposable
             return false;
         }
         RefreshTarget();
+        _mouseMovedCaret = false;
         if (_targetExcluded)
         {
             HidePopup();
@@ -202,16 +197,14 @@ internal sealed class TypingController : IDisposable
             case VirtualKeys.Back:
                 if (modifiers.IsShortcut)
                 {
-                    ResetBuffer(false);
+                    ResetBuffer(BufferOrigin.CaretMoved);
                     return false;
                 }
-                _pendingDeadKey = null;
-                _autoSpacePending = false;
-                _buffer.Backspace();
-                ScheduleSuggestions(Trigger.Typing);
+                _tracker.Backspace();
+                ScheduleSuggestions(SuggestionTrigger.Typing);
                 return false;
             case VirtualKeys.Return:
-                ResetBuffer(true);
+                ResetBuffer(BufferOrigin.ParagraphStart);
                 return false;
             case VirtualKeys.Escape:
                 CancelPending();
@@ -230,24 +223,19 @@ internal sealed class TypingController : IDisposable
             case VirtualKeys.ProcessKey:
             case >= VirtualKeys.Prior and <= VirtualKeys.Down:
             case >= VirtualKeys.F1 and <= VirtualKeys.F24:
-                ResetBuffer(false);
+                ResetBuffer(BufferOrigin.CaretMoved);
                 return false;
         }
         if (modifiers.IsShortcut)
         {
-            ResetBuffer(false);
+            ResetBuffer(BufferOrigin.CaretMoved);
             return false;
         }
         var translation = _translator.Translate(virtualKey, key.ScanCode, modifiers, _layout);
         switch (translation.Kind)
         {
             case KeyTranslationKind.DeadKey:
-                if (_pendingDeadKey != null)
-                {
-                    ResetBuffer(false);
-                    return false;
-                }
-                _pendingDeadKey = translation.DeadChar;
+                _tracker.DeadKey(translation.DeadChar);
                 CancelPending();
                 HidePopup();
                 return false;
@@ -260,40 +248,30 @@ internal sealed class TypingController : IDisposable
 
     private bool HandleText(string text)
     {
-        if (_pendingDeadKey is char deadKey)
+        var result = _tracker.Type(text);
+        switch (result.Outcome)
         {
-            _pendingDeadKey = null;
-            var composed = DeadKeyComposer.Compose(deadKey, text);
-            if (composed == null)
-            {
-                ResetBuffer(false);
+            case TypingOutcome.Reset:
+                CancelPending();
+                HidePopup();
                 return false;
-            }
-            text = composed;
+            case TypingOutcome.MoveAutoSpace:
+                var replacement = result.Replacement;
+                Post(() => InputInjector.Type(new CaretEdit(0, 1, replacement, 0)));
+                ScheduleSuggestions(SuggestionTrigger.Typing);
+                return true;
+            default:
+                RememberApostrophe(text);
+                ScheduleSuggestions(SuggestionTrigger.Typing);
+                return false;
         }
-        if (_autoSpacePending && TextRules.IsClosingPunctuation(text) && _buffer.Text.EndsWith(' '))
-        {
-            // "word |" + "," becomes "word, |": the automatic space moves after the punctuation.
-            _autoSpacePending = false;
-            var replacement = text + " ";
-            _buffer.Backspace();
-            _buffer.Append(replacement);
-            Post(() => InputInjector.Type(new CaretEdit(0, 1, replacement, 0)));
-            ScheduleSuggestions(Trigger.Typing);
-            return true;
-        }
-        _autoSpacePending = false;
-        RememberApostrophe(text);
-        _buffer.Append(text);
-        ScheduleSuggestions(Trigger.Typing);
-        return false;
     }
 
     private void OnForegroundChanged(IntPtr window)
     {
-        if (window != _foregroundWindow && (_buffer.Length > 0 || _popup.Visible))
+        if (window != _foregroundWindow && (!_tracker.IsEmpty || _popup.Visible))
         {
-            ResetBuffer(false);
+            ResetBuffer(BufferOrigin.FieldEntered);
         }
     }
 
@@ -303,10 +281,14 @@ internal sealed class TypingController : IDisposable
         {
             return;
         }
-        if (_buffer.Length > 0 || _popup.Visible || _pendingDeadKey != null)
-        {
-            Post(() => ResetBuffer(false));
-        }
+        Post
+        (
+            () =>
+            {
+                _mouseMovedCaret = true;
+                ResetBuffer(BufferOrigin.CaretMoved);
+            }
+        );
     }
 
     // A click puts the caret somewhere in the text: offer suggestions for the word there.
@@ -316,7 +298,7 @@ internal sealed class TypingController : IDisposable
         {
             return;
         }
-        Post(() => ScheduleSuggestions(Trigger.Click));
+        Post(() => ScheduleSuggestions(SuggestionTrigger.Click));
     }
 
     private async void OnTimerTick(object? sender, EventArgs e)
@@ -335,13 +317,13 @@ internal sealed class TypingController : IDisposable
         }
     }
 
-    private async Task RequestSuggestionsAsync(Trigger trigger)
+    private async Task RequestSuggestionsAsync(SuggestionTrigger trigger)
     {
         if (!_settings.Enabled)
         {
             return;
         }
-        if (trigger == Trigger.Click)
+        if (trigger == SuggestionTrigger.Click)
         {
             // No key was pressed, so the focused window may have changed since the last check.
             RefreshTarget();
@@ -353,115 +335,113 @@ internal sealed class TypingController : IDisposable
         _requestCancellation?.Cancel();
         _requestCancellation = new CancellationTokenSource();
         var token = _requestCancellation.Token;
-        var version = _buffer.Version;
+        var version = _tracker.Version;
         var snapshot = await TakeSnapshotAsync(trigger);
-        if (snapshot == null || token.IsCancellationRequested || version != _buffer.Version)
+        if (snapshot == null || token.IsCancellationRequested || version != _tracker.Version)
         {
             return;
         }
         var context = SuggestionContext.Analyze(snapshot);
-        var language = ResolveLanguage(context);
+        var language = SuggestionApplier.ResolveLanguage(_language, _settings.Languages, context);
         if (language == null)
         {
             return;
         }
-        var (items, grammarKeys) = await BuildSuggestionsAsync(trigger, context, language, token);
-        if (items.Count == 0 || token.IsCancellationRequested || version != _buffer.Version)
+        var options = new SuggestionOptions
+        (
+            _settings.MaxSuggestions,
+            _settings.MinWordLength,
+            _settings.AddSpaceAfterCompletion && trigger == SuggestionTrigger.Typing,
+            _apostropheStyles.GetValueOrDefault(language, TextRules.AsciiApostrophe),
+            trigger == SuggestionTrigger.Click
+        );
+        GrammarCheck? grammar = null;
+        if (_settings.GrammarEnabled && _grammar.IsReady)
+        {
+            grammar = (checkContext, onlyNew, focusOnWord, checkToken) =>
+                CheckGrammarAsync(checkContext, language, onlyNew, focusOnWord, checkToken);
+        }
+        var plan = await SuggestionPlanner.PlanAsync
+        (
+            trigger,
+            context,
+            _dictionaries.TryGet(language),
+            options,
+            _settings.CorrectPreviousWord,
+            grammar,
+            token
+        );
+        if (plan.Items.Count == 0 || token.IsCancellationRequested || version != _tracker.Version)
         {
             return;
         }
         var caret = await CaretLocator.LocateAsync(_foregroundWindow, _settings.UseUiAutomation);
-        if (token.IsCancellationRequested || version != _buffer.Version)
+        if (token.IsCancellationRequested || version != _tracker.Version)
         {
             return;
         }
         // Without a known caret the list appears under the mouse pointer.
         var anchor = caret ?? new Rectangle(Cursor.Position, new Size(1, 20));
-        _items = items;
-        _itemsGrammarKeys = grammarKeys;
+        _items = plan.Items;
+        _itemsGrammarKeys = plan.GrammarKeys;
         _itemsSnapshot = snapshot;
         _itemsVersion = version;
-        _grammarMemory.MarkShown(grammarKeys);
-        _popup.ShowItems(items, anchor);
+        _grammarMemory.MarkShown(plan.GrammarKeys);
+        _popup.ShowItems(plan.Items, anchor);
     }
 
     // Prefers the real text of the field; falls back to the typed-text mirror when the field does not
-    // expose its text or disagrees with what was typed.
-    private async Task<TextSnapshot?> TakeSnapshotAsync(Trigger trigger)
+    // expose its text or keeps disagreeing with what was just typed.
+    private async Task<TextSnapshot?> TakeSnapshotAsync(SuggestionTrigger trigger)
     {
-        var typed = trigger == Trigger.Typing ? TextSnapshot.FromTyping(_buffer.Text, _buffer.StartsAtParagraph) : null;
+        var typed = trigger == SuggestionTrigger.Typing ? _tracker.Snapshot() : null;
         if (!_settings.UseUiAutomation)
         {
             return typed;
         }
-        var field = await UiaTextReader.ReadAsync();
-        if (field is { IsPassword: true })
+        var read = await UiaTextReader.ReadAsync();
+        if (read.Status == FieldReadStatus.Password)
         {
-            ResetBuffer(false);
+            ResetBuffer(BufferOrigin.CaretMoved);
             return null;
         }
-        if (field == null || field.Before.Contains('\uFFFC') || field.After.Contains('\uFFFC'))
+        var field = ToSnapshot(read);
+        var chosen = SuggestionApplier.ChooseSnapshot(typed, field);
+        if (field != null && chosen != field)
         {
-            // U+FFFC marks embedded objects (images, emoji pictures): caret moves over them are unpredictable.
-            return typed;
+            // The field may not have caught up with the last keystrokes yet.
+            await Task.Delay(FieldRetryDelay);
+            read = await UiaTextReader.ReadAsync();
+            field = ToSnapshot(read);
+            chosen = SuggestionApplier.ChooseSnapshot(typed, field);
         }
-        var snapshot = TextSnapshot.FromField(field.Before, field.After, field.ReachedStart);
-        if (typed != null && typed.Before.Length > 0 && !Agrees(snapshot.Before, typed.Before))
-        {
-            return typed;
-        }
-        return snapshot;
+        LogFieldState(read, field != null && chosen != field);
+        return chosen;
     }
 
-    private static bool Agrees(string fieldBefore, string typed)
+    private static TextSnapshot? ToSnapshot(FieldRead read)
     {
-        return fieldBefore.EndsWith(typed, StringComparison.Ordinal) || typed.EndsWith(fieldBefore, StringComparison.Ordinal);
+        // U+FFFC marks embedded objects (images, emoji pictures): caret moves over them are unpredictable.
+        if (read.Status != FieldReadStatus.Ok || read.Before.Contains('\uFFFC') || read.After.Contains('\uFFFC'))
+        {
+            return null;
+        }
+        return TextSnapshot.FromField(read.Before, read.After, read.ReachedStart);
     }
 
-    private async Task<(List<Suggestion> Items, IReadOnlyList<string> GrammarKeys)> BuildSuggestionsAsync
-    (
-        Trigger trigger,
-        SuggestionContext context,
-        string language,
-        CancellationToken token
-    )
+    // One line per program, control and outcome: enough to see why a field's text is not used.
+    private void LogFieldState(FieldRead read, bool disagreed)
     {
-        var dictionary = _dictionaries.TryGet(language);
-        var grammarReady = _settings.GrammarEnabled && _grammar.IsReady && context.ParagraphWordCount >= 2;
-        var options = new SuggestionOptions
-        (
-            _settings.MaxSuggestions,
-            _settings.MinWordLength,
-            _settings.AddSpaceAfterCompletion && trigger == Trigger.Typing,
-            _apostropheStyles.GetValueOrDefault(language, TextRules.AsciiApostrophe),
-            trigger == Trigger.Click
-        );
-        var grammar = GrammarSuggestions.Empty;
-        var words = new List<Suggestion>();
-        switch (context.Kind)
+        var state = disagreed ? "disagrees with typed text" : read.Status.ToString();
+        var key = $"{_targetProcessName}|{read.Element}|{state}";
+        if (_loggedFieldStates.Count > 500)
         {
-            case ContextKind.InWord:
-                if (trigger == Trigger.Click && grammarReady)
-                {
-                    grammar = await CheckGrammarAsync(context, language, false, true, token);
-                }
-                if (dictionary != null)
-                {
-                    words = await Task.Run(() => SuggestionEngine.ForCurrentWord(context, dictionary, options, token), token);
-                }
-                break;
-            case ContextKind.AfterWord when grammarReady:
-                grammar = await CheckGrammarAsync(context, language, trigger == Trigger.Typing, false, token);
-                break;
-            case ContextKind.AfterWord when _settings.CorrectPreviousWord && dictionary != null:
-                words = await Task.Run(() => SuggestionEngine.ForPreviousWord(context, dictionary, options, token), token);
-                break;
-            case ContextKind.None when trigger == Trigger.Click && grammarReady:
-                grammar = await CheckGrammarAsync(context, language, false, false, token);
-                break;
+            _loggedFieldStates.Clear();
         }
-        var items = grammar.Items.Concat(words).Take(_settings.MaxSuggestions).ToList();
-        return (items, grammar.Keys);
+        if (_loggedFieldStates.Add(key))
+        {
+            Log.Info($"Field text in {_targetProcessName ?? "unknown"} ({read.Element}): {state}");
+        }
     }
 
     private async Task<GrammarSuggestions> CheckGrammarAsync
@@ -487,52 +467,29 @@ internal sealed class TypingController : IDisposable
         );
     }
 
-    // The keyboard layout decides the language, unless the word is written in another script
-    // (e.g. a Spanish word clicked while the Ukrainian layout is active).
-    private string? ResolveLanguage(SuggestionContext context)
-    {
-        var script = TextRules.DetectScript(context.Kind == ContextKind.None ? context.Text : context.Word);
-        if (script == Script.Unknown || LanguageCatalog.Find(_language ?? string.Empty)?.Script == script)
-        {
-            return _language;
-        }
-        var match = _settings.Languages.FirstOrDefault(code => LanguageCatalog.Find(code)?.Script == script);
-        return match ?? _language;
-    }
-
     private async Task AcceptAsync(int index)
     {
         var snapshot = _itemsSnapshot;
-        if (index < 0 || index >= _items.Count || snapshot == null || _itemsVersion != _buffer.Version)
+        if (index < 0 || index >= _items.Count || snapshot == null || _itemsVersion != _tracker.Version)
         {
             HidePopup();
             return;
         }
         var item = _items[index];
-        var version = _buffer.Version;
+        var version = _tracker.Version;
         HidePopup();
         try
         {
-            if (snapshot.FromUiAutomation && !await IsUnchangedAsync(snapshot))
+            if (snapshot.FromUiAutomation && !SuggestionApplier.IsUnchanged(snapshot, ToSnapshot(await UiaTextReader.ReadAsync())))
             {
                 Log.Warn("Text changed before the suggestion was applied; nothing was typed");
                 return;
             }
-            if (!await WaitForModifiersReleasedAsync() || version != _buffer.Version)
+            if (!await WaitForModifiersReleasedAsync() || version != _tracker.Version)
             {
                 return;
             }
-            var edit = CaretEdit.Create
-            (
-                snapshot.Text,
-                snapshot.Caret,
-                item.Start,
-                item.End,
-                item.NewText,
-                item.CaretToEnd,
-                out var newText,
-                out var newCaret
-            );
+            var edit = SuggestionApplier.Prepare(snapshot, item, out var textBeforeCaret);
             if (UseClipboard() || edit.Insert.Length > LongInsertLength)
             {
                 await ClipboardPaster.PasteAsync(edit);
@@ -541,24 +498,12 @@ internal sealed class TypingController : IDisposable
             {
                 InputInjector.Type(edit);
             }
-            _buffer.Replace(newText[..newCaret], snapshot.ParagraphStartKnown);
-            _autoSpacePending = item.EndsWithAutoSpace;
+            _tracker.Applied(textBeforeCaret, snapshot.Origin, item.EndsWithAutoSpace);
         }
         catch (Exception ex)
         {
             Log.Error("Applying a suggestion failed", ex);
         }
-    }
-
-    private static async Task<bool> IsUnchangedAsync(TextSnapshot snapshot)
-    {
-        var field = await UiaTextReader.ReadAsync();
-        if (field == null || field.IsPassword)
-        {
-            return false;
-        }
-        var current = TextSnapshot.FromField(field.Before, field.After, field.ReachedStart);
-        return current.Before == snapshot.Before && current.After == snapshot.After;
     }
 
     // Arrow keys pressed while Shift or Ctrl is still held would select or jump instead of moving by one character.
@@ -600,7 +545,8 @@ internal sealed class TypingController : IDisposable
         {
             _foregroundWindow = foreground;
             _focusWindow = focus;
-            ResetBuffer(false);
+            // A click that moved the focus also put the caret somewhere inside the text.
+            ResetBuffer(_mouseMovedCaret ? BufferOrigin.CaretMoved : BufferOrigin.FieldEntered);
             _targetProcessName = GetProcessName(processId);
             _targetExcluded = IsExcluded(processId, focus);
         }
@@ -682,7 +628,7 @@ internal sealed class TypingController : IDisposable
         }
     }
 
-    private void ScheduleSuggestions(Trigger trigger)
+    private void ScheduleSuggestions(SuggestionTrigger trigger)
     {
         CancelPending();
         HidePopup();
@@ -694,11 +640,9 @@ internal sealed class TypingController : IDisposable
         }
     }
 
-    private void ResetBuffer(bool paragraphStart)
+    private void ResetBuffer(BufferOrigin origin)
     {
-        _buffer.Reset(paragraphStart);
-        _pendingDeadKey = null;
-        _autoSpacePending = false;
+        _tracker.Reset(origin);
         CancelPending();
         HidePopup();
     }
