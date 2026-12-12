@@ -17,6 +17,8 @@
     <Description>System-wide word suggestions and grammar correction for Windows</Description>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <ApplicationIcon>Assets\Sufler.ico</ApplicationIcon>
+    <!-- The project sits in the repository root: keep helper folders out of the build. -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);tools/**;publish/**</DefaultItemExcludes>
   </PropertyGroup>
 
   <ItemGroup>

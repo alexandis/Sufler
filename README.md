@@ -1,4 +1,4 @@
-<p align="center"><img src="Sufler/Assets/Sufler.png" width="128" alt="Sufler"></p>
+<p align="center"><img src="Assets/Sufler.png" width="128" alt="Sufler"></p>
 
 # Sufler
 
@@ -18,7 +18,7 @@
 2. Або з командного рядка, один exe-файл без вбудованого рантайму:
 
    ```
-   dotnet publish Sufler\Sufler.csproj -c Release -r win-x64 -p:SelfContained=false -p:PublishSingleFile=true -o publish
+   dotnet publish Sufler.csproj -c Release -r win-x64 -p:SelfContained=false -p:PublishSingleFile=true -o publish
    ```
 
 3. Скопіювати `Sufler.exe` у постійну теку (наприклад, `%LOCALAPPDATA%\Programs\Sufler`) і запустити звідти. Автозапуск записує в реєстр шлях до exe, з якого програму запущено.
@@ -86,10 +86,10 @@
 
 ## Іконка
 
-`Sufler/Assets/Sufler.ico` містить кадри 16, 20, 24, 32, 40, 48, 64 і 256 px; кадри 16–24 px спрощені для системного трею. Іконку генерує скрипт `tools/icon` (Python, `pip install cairocffi pillow`):
+`Assets/Sufler.ico` містить кадри 16, 20, 24, 32, 40, 48, 64 і 256 px; кадри 16–24 px спрощені для системного трею. Іконку генерує скрипт `tools/icon` (Python, `pip install cairocffi pillow`):
 
 ```
-python tools/icon/make_ico.py Sufler/Assets/Sufler.ico Sufler/Assets/Sufler.png
+python tools/icon/make_ico.py Assets/Sufler.ico Assets/Sufler.png
 ```
 
 ## Сторонні компоненти
