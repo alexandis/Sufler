@@ -32,7 +32,7 @@ internal sealed class GrammarService : IDisposable
         var jar = LanguageToolInstaller.FindServerJar();
         if (java == null || jar == null)
         {
-            LastError = "LanguageTool не встановлено";
+            LastError = "LanguageTool is not installed";
             return;
         }
         IsStarting = true;
@@ -101,7 +101,7 @@ internal sealed class GrammarService : IDisposable
             Log.Warn($"Grammar check failed: {ex.Message}");
             if (_server == null || _server.HasExited)
             {
-                LastError = "Сервер LanguageTool зупинився";
+                LastError = "The LanguageTool server stopped";
                 StopCore();
                 StateChanged?.Invoke();
             }

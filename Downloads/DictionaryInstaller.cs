@@ -19,11 +19,11 @@ internal static class DictionaryInstaller
     {
         var name = language.DisplayName;
         var code = language.Code;
-        await downloader.DownloadAsync(language.AffixUrl, store.AffixPath(code), $"{name}: правила (.aff)", progress, token);
-        await downloader.DownloadAsync(language.DictionaryUrl, store.DictionaryPath(code), $"{name}: словник (.dic)", progress, token);
+        await downloader.DownloadAsync(language.AffixUrl, store.AffixPath(code), $"{name}: rules (.aff)", progress, token);
+        await downloader.DownloadAsync(language.DictionaryUrl, store.DictionaryPath(code), $"{name}: dictionary (.dic)", progress, token);
         try
         {
-            await downloader.DownloadAsync(language.FrequencyUrl, store.FrequencyPath(code), $"{name}: частотний список", progress, token);
+            await downloader.DownloadAsync(language.FrequencyUrl, store.FrequencyPath(code), $"{name}: frequency list", progress, token);
         }
         catch (HttpRequestException ex)
         {

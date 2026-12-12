@@ -12,12 +12,12 @@ internal sealed class SettingsForm : Form
     private readonly NumericUpDown _minLength = Number(1, 20, 1);
     private readonly NumericUpDown _maxSuggestions = Number(1, 12, 1);
     private readonly NumericUpDown _fontSize = Number(7, 32, 1);
-    private readonly CheckBox _addSpace = Check("Додавати пробіл після вибраного слова");
-    private readonly CheckBox _correctPrevious = Check("Пропонувати виправлення щойно набраного слова");
+    private readonly CheckBox _addSpace = Check("Add a space after the chosen word");
+    private readonly CheckBox _correctPrevious = Check("Suggest corrections for the word just typed");
     private readonly ComboBox _insertMethod = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 320 };
-    private readonly CheckBox _uiAutomation = Check("Шукати курсор через UI Automation (Qt, WPF, UWP)");
-    private readonly CheckBox _autostart = Check("Запускати разом з Windows");
-    private readonly CheckBox _grammar = Check("Перевіряти граматику речення (LanguageTool, офлайн)");
+    private readonly CheckBox _uiAutomation = Check("Read text and caret position via UI Automation");
+    private readonly CheckBox _autostart = Check("Start with Windows");
+    private readonly CheckBox _grammar = Check("Check grammar (LanguageTool, offline)");
     private readonly NumericUpDown _memory = Number(256, 8192, 128);
     private readonly CheckedListBox _languages = new() { CheckOnClick = true, IntegralHeight = false, Width = 320, Height = 150 };
     private readonly TextBox _excluded = ProcessList();
@@ -26,7 +26,7 @@ internal sealed class SettingsForm : Form
     public SettingsForm(AppSettings settings)
     {
         Settings = settings.Clone();
-        Text = "Sufler — налаштування";
+        Text = "Sufler — Settings";
         Icon = AppIcons.Window;
         Font = SystemFonts.MessageBoxFont;
         AutoScaleMode = AutoScaleMode.Dpi;
@@ -36,7 +36,7 @@ internal sealed class SettingsForm : Form
         StartPosition = FormStartPosition.CenterScreen;
         AutoSize = true;
         AutoSizeMode = AutoSizeMode.GrowAndShrink;
-        _insertMethod.Items.AddRange(["Емуляція набору (Unicode)", "Через буфер обміну (Ctrl+V)"]);
+        _insertMethod.Items.AddRange(["Simulated typing (Unicode)", "Clipboard (Ctrl+V)"]);
         foreach (var language in LanguageCatalog.All)
         {
             _languages.Items.Add(new LanguageItem(language));
@@ -71,22 +71,22 @@ internal sealed class SettingsForm : Form
             Padding = new Padding(12),
             Dock = DockStyle.Fill
         };
-        AddRow(layout, "Затримка перед показом, мс", _delay);
-        AddRow(layout, "Мінімальна довжина слова", _minLength);
-        AddRow(layout, "Кількість варіантів", _maxSuggestions);
-        AddRow(layout, "Розмір шрифту підказок", _fontSize);
+        AddRow(layout, "Delay before showing, ms", _delay);
+        AddRow(layout, "Minimum word length", _minLength);
+        AddRow(layout, "Number of suggestions", _maxSuggestions);
+        AddRow(layout, "Suggestion font size", _fontSize);
         AddWide(layout, _addSpace);
         AddWide(layout, _correctPrevious);
-        AddRow(layout, "Спосіб вставки", _insertMethod);
+        AddRow(layout, "Insert method", _insertMethod);
         AddWide(layout, _uiAutomation);
         AddWide(layout, _autostart);
         AddWide(layout, _grammar);
-        AddRow(layout, "Пам'ять для LanguageTool, МБ", _memory);
-        AddRow(layout, "Мови (словники)", _languages);
-        AddRow(layout, "Не працювати в програмах\n(ім'я процесу, по одному в рядку)", _excluded);
-        AddRow(layout, "Вставляти через буфер обміну\nв програмах (ім'я процесу)", _clipboardProcesses);
+        AddRow(layout, "LanguageTool memory, MB", _memory);
+        AddRow(layout, "Languages (dictionaries)", _languages);
+        AddRow(layout, "Disabled in programs\n(process name, one per line)", _excluded);
+        AddRow(layout, "Insert via clipboard in programs\n(process name, one per line)", _clipboardProcesses);
         var ok = new Button { Text = "OK", DialogResult = DialogResult.OK, AutoSize = true };
-        var cancel = new Button { Text = "Скасувати", DialogResult = DialogResult.Cancel, AutoSize = true };
+        var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, AutoSize = true };
         ok.Click += (_, _) => SaveValues();
         var buttons = new FlowLayoutPanel
         {
@@ -134,7 +134,7 @@ internal sealed class SettingsForm : Form
         _addSpace.Checked = Settings.AddSpaceAfterCompletion;
         _correctPrevious.Checked = Settings.CorrectPreviousWord;
         _insertMethod.SelectedIndex = Settings.InsertMethod == InsertMethod.Clipboard ? 1 : 0;
-        _uiAutomation.Checked = Settings.UseUiAutomationForCaret;
+        _uiAutomation.Checked = Settings.UseUiAutomation;
         _autostart.Checked = Settings.StartWithWindows;
         _grammar.Checked = Settings.GrammarEnabled;
         _memory.Value = Settings.LanguageToolMemoryMb;
@@ -156,7 +156,7 @@ internal sealed class SettingsForm : Form
         Settings.AddSpaceAfterCompletion = _addSpace.Checked;
         Settings.CorrectPreviousWord = _correctPrevious.Checked;
         Settings.InsertMethod = _insertMethod.SelectedIndex == 1 ? InsertMethod.Clipboard : InsertMethod.Unicode;
-        Settings.UseUiAutomationForCaret = _uiAutomation.Checked;
+        Settings.UseUiAutomation = _uiAutomation.Checked;
         Settings.StartWithWindows = _autostart.Checked;
         Settings.GrammarEnabled = _grammar.Checked;
         Settings.LanguageToolMemoryMb = (int)_memory.Value;

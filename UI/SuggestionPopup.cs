@@ -11,7 +11,7 @@ namespace Sufler.UI;
 // Topmost list that never takes focus, so the target app keeps the caret while it is shown or clicked.
 internal sealed class SuggestionPopup : Form
 {
-    private const string FooterText = "Tab / Shift+Tab — вибір    Enter — вставити    Esc — закрити";
+    private const string FooterText = "Tab / Shift+Tab — select    Enter — insert    Esc — close";
 
     private const TextFormatFlags MeasureFlags = TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding;
 
@@ -193,9 +193,11 @@ internal sealed class SuggestionPopup : Form
         }
     }
 
-    protected override void OnMouseDown(MouseEventArgs e)
+    // Chosen on release: the global mouse hook sees the release while the popup is still visible,
+    // so the click is not mistaken for a click in the text.
+    protected override void OnMouseUp(MouseEventArgs e)
     {
-        base.OnMouseDown(e);
+        base.OnMouseUp(e);
         if (e.Button != MouseButtons.Left)
         {
             return;

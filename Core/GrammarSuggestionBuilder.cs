@@ -5,73 +5,147 @@ using System.Text;
 
 namespace Sufler.Core;
 
-// Turns LanguageTool matches into sentence replacements.
+public sealed record GrammarSuggestions(List<Suggestion> Items, List<string> Keys)
+{
+    public static readonly GrammarSuggestions Empty = new([], []);
+}
+
+// Turns LanguageTool findings for the whole paragraph into replacements.
 public static class GrammarSuggestionBuilder
 {
     private const int ReplacementsPerMatch = 3;
+    private const int KeyContextLength = 12;
+    private const int MaxPreviewLength = 90;
 
-    public static List<Suggestion> Build(SuggestionContext context, IReadOnlyList<GrammarMatch> matches, int maxSuggestions)
+    // onlyNewFindings: return nothing unless at least one finding has not been shown before.
+    // focusOnWord: list only findings that overlap the word at the caret.
+    public static GrammarSuggestions Build
+    (
+        SuggestionContext context,
+        IReadOnlyList<GrammarMatch> matches,
+        int maxSuggestions,
+        GrammarMemory memory,
+        bool onlyNewFindings,
+        bool focusOnWord
+    )
     {
-        var sentence = context.Sentence;
-        var usable = matches
-            .Where(match => IsUsable(match, sentence.Length))
-            .OrderBy(match => match.Offset)
+        var text = context.Text;
+        var findings = matches
+            .Where(match => IsUsable(match, text.Length))
+            .Select(match => (Match: match, Key: KeyOf(text, match)))
+            .Where(finding => !memory.IsDismissed(finding.Key))
+            .Where(finding => !focusOnWord || Overlaps(finding.Match, context.WordStart, context.WordEnd))
             .ToList();
-        var result = new List<Suggestion>();
-        if (usable.Count > 1)
+        if (findings.Count == 0 || (onlyNewFindings && findings.All(finding => memory.WasShown(finding.Key))))
         {
-            var corrected = ApplyAll(sentence, usable);
-            if (!string.Equals(corrected, sentence, StringComparison.Ordinal))
-            {
-                var hint = $"Виправити все ({usable.Count})";
-                result.Add(new Suggestion(corrected.Trim(), hint, SuggestionKind.Grammar, context.SentenceStart, sentence, corrected));
-            }
+            return GrammarSuggestions.Empty;
         }
-        foreach (var match in usable)
+        var items = new List<Suggestion>();
+        if (findings.Count > 1)
         {
-            var original = sentence.Substring(match.Offset, match.Length);
+            items.Add(FixAll(text, findings.Select(finding => finding.Match).ToList()));
+        }
+        var ordered = findings
+            .OrderBy(finding => Priority(finding.Match, context))
+            .ThenBy(finding => Math.Abs(finding.Match.Offset - context.Caret))
+            .ToList();
+        var keys = new List<string>();
+        foreach (var (match, key) in ordered)
+        {
+            if (items.Count >= maxSuggestions)
+            {
+                break;
+            }
+            keys.Add(key);
+            var original = text.Substring(match.Offset, match.Length);
             foreach (var replacement in match.Replacements.Take(ReplacementsPerMatch))
             {
-                if (result.Count >= maxSuggestions)
+                if (items.Count >= maxSuggestions)
                 {
-                    return result;
+                    break;
                 }
                 if (string.Equals(replacement, original, StringComparison.Ordinal))
                 {
                     continue;
                 }
-                var corrected = string.Concat(sentence.AsSpan(0, match.Offset), replacement, sentence.AsSpan(match.Offset + match.Length));
                 var display = $"{Visible(original)} → {Visible(replacement)}";
-                result.Add(new Suggestion(display, Hint(match), SuggestionKind.Grammar, context.SentenceStart, sentence, corrected));
+                var end = match.Offset + match.Length;
+                var suggestion = new Suggestion(display, Hint(match), SuggestionKind.Grammar, match.Offset, end, replacement)
+                {
+                    CaretToEnd = false
+                };
+                items.Add(suggestion);
             }
         }
-        return result;
+        if (findings.Count > 1)
+        {
+            // "Fix all" also covers findings that did not fit into the list.
+            keys = findings.Select(finding => finding.Key).ToList();
+        }
+        return new GrammarSuggestions(items, keys);
     }
 
-    private static bool IsUsable(GrammarMatch match, int sentenceLength)
+    private static bool IsUsable(GrammarMatch match, int textLength)
     {
         return match.Offset >= 0
             && match.Length >= 0
-            && match.Offset + match.Length <= sentenceLength
+            && match.Offset + match.Length <= textLength
             && match.Replacements.Count > 0;
     }
 
-    private static string ApplyAll(string sentence, List<GrammarMatch> matches)
+    // Stable while the user keeps typing elsewhere: rule, flagged text and the text right before it.
+    private static string KeyOf(string text, GrammarMatch match)
     {
-        var builder = new StringBuilder(sentence.Length + 16);
-        var position = 0;
-        foreach (var match in matches)
+        var contextStart = Math.Max(0, match.Offset - KeyContextLength);
+        var before = text[contextStart..match.Offset];
+        return $"{match.RuleId}|{text.Substring(match.Offset, match.Length)}|{before}";
+    }
+
+    private static bool Overlaps(GrammarMatch match, int start, int end)
+    {
+        return match.Offset <= end && match.Offset + match.Length >= start;
+    }
+
+    private static int Priority(GrammarMatch match, SuggestionContext context)
+    {
+        if (context.Kind != ContextKind.None && Overlaps(match, context.WordStart, context.WordEnd))
+        {
+            return 0;
+        }
+        return Overlaps(match, context.SentenceStart, context.SentenceEnd) ? 1 : 2;
+    }
+
+    private static Suggestion FixAll(string text, List<GrammarMatch> matches)
+    {
+        var sorted = matches.OrderBy(match => match.Offset).ToList();
+        var start = sorted[0].Offset;
+        var end = sorted.Max(match => match.Offset + match.Length);
+        var builder = new StringBuilder();
+        var position = start;
+        var applied = 0;
+        foreach (var match in sorted)
         {
             if (match.Offset < position)
             {
                 continue;
             }
-            builder.Append(sentence, position, match.Offset - position);
+            builder.Append(text, position, match.Offset - position);
             builder.Append(match.Replacements[0]);
             position = match.Offset + match.Length;
+            applied++;
         }
-        builder.Append(sentence, position, sentence.Length - position);
-        return builder.ToString();
+        builder.Append(text, position, end - position);
+        var corrected = builder.ToString();
+        return new Suggestion(Preview(corrected), $"Fix all ({applied})", SuggestionKind.Grammar, start, end, corrected)
+        {
+            CaretToEnd = false
+        };
+    }
+
+    private static string Preview(string text)
+    {
+        var trimmed = text.Trim();
+        return trimmed.Length <= MaxPreviewLength ? trimmed : trimmed[..MaxPreviewLength] + "…";
     }
 
     private static string Visible(string text)
@@ -80,7 +154,7 @@ public static class GrammarSuggestionBuilder
         {
             return "∅";
         }
-        return string.IsNullOrWhiteSpace(text) ? new string('␣', text.Length) : text;
+        return string.IsNullOrWhiteSpace(text) ? new string('\u2423', text.Length) : text;
     }
 
     private static string Hint(GrammarMatch match)

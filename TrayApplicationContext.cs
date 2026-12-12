@@ -42,8 +42,8 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _controller = new TypingController(settings, _dictionaries, _grammar, _popup);
         _controller.LanguageChanged += OnLanguageChanged;
         _grammar.StateChanged += UpdateTrayText;
-        _enabledItem = new ToolStripMenuItem("Увімкнено", null, OnToggleEnabled) { Checked = settings.Enabled };
-        _grammarItem = new ToolStripMenuItem("Перевірка граматики (LanguageTool)", null, OnToggleGrammar)
+        _enabledItem = new ToolStripMenuItem("Enabled", null, OnToggleEnabled) { Checked = settings.Enabled };
+        _grammarItem = new ToolStripMenuItem("Grammar checking (LanguageTool)", null, OnToggleGrammar)
         {
             Checked = settings.GrammarEnabled
         };
@@ -51,11 +51,11 @@ internal sealed class TrayApplicationContext : ApplicationContext
         menu.Items.Add(_enabledItem);
         menu.Items.Add(_grammarItem);
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("Налаштування…", null, OnOpenSettings);
-        menu.Items.Add("Оновити словники", null, OnUpdateDictionaries);
-        menu.Items.Add("Відкрити теку з даними", null, OnOpenDataFolder);
+        menu.Items.Add("Settings…", null, OnOpenSettings);
+        menu.Items.Add("Update dictionaries", null, OnUpdateDictionaries);
+        menu.Items.Add("Open data folder", null, OnOpenDataFolder);
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("Вихід", null, OnExit);
+        menu.Items.Add("Exit", null, OnExit);
         _icon = AppIcons.Load(SystemInformation.SmallIconSize);
         _tray = new NotifyIcon { Icon = _icon, Text = "Sufler", ContextMenuStrip = menu, Visible = true };
         _tray.DoubleClick += OnOpenSettings;
@@ -66,7 +66,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         catch (Win32Exception ex)
         {
             Log.Error("Hook installation failed", ex);
-            ShowMessage($"Не вдалося перехопити клавіатуру: {ex.Message}", MessageBoxIcon.Error);
+            ShowMessage($"Could not install the keyboard hook: {ex.Message}", MessageBoxIcon.Error);
         }
         Autostart.Apply(settings.StartWithWindows);
         UpdateTrayText();
@@ -93,7 +93,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         {
             if (firstRun)
             {
-                ShowBalloon("Sufler запущено", "Підказки з'являтимуться під час набору тексту. Меню — у значку в треї.");
+                ShowBalloon("Sufler is running", "Suggestions appear while you type. The menu is in the tray icon.");
             }
             await EnsureDictionariesAsync(_settings.Languages, onlyMissing: true);
             _dictionaries.Preload(_settings.Languages);
@@ -142,7 +142,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         catch (Exception ex) when (ex is HttpRequestException or IOException or UnauthorizedAccessException)
         {
             Log.Error("Dictionary download failed", ex);
-            ShowMessage($"Не вдалося завантажити словники: {ex.Message}", MessageBoxIcon.Warning);
+            ShowMessage($"Could not download dictionaries: {ex.Message}", MessageBoxIcon.Warning);
             return false;
         }
         finally
@@ -174,16 +174,16 @@ internal sealed class TrayApplicationContext : ApplicationContext
         await _grammar.StartAsync(_settings.LanguageToolMemoryMb, languages);
         if (_grammar.LastError != null)
         {
-            ShowBalloon("LanguageTool не запустився", _grammar.LastError);
+            ShowBalloon("LanguageTool did not start", _grammar.LastError);
         }
     }
 
     private static bool ConfirmLanguageToolDownload()
     {
-        const string message = "Для перевірки граматики потрібно один раз завантажити LanguageTool і Java (близько 300 МБ). "
-            + "Після цього перевірка працює повністю офлайн.\n\n"
-            + "Локальний сервер LanguageTool займає до 1 ГБ оперативної пам'яті (налаштовується).\n\n"
-            + "Завантажити зараз?";
+        const string message = "Grammar checking needs a one-time download of LanguageTool and Java (about 300 MB). "
+            + "After that it works completely offline.\n\n"
+            + "The local LanguageTool server uses up to 1 GB of RAM (configurable).\n\n"
+            + "Download now?";
         return MessageBox.Show(message, "Sufler", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes;
     }
 
@@ -208,7 +208,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         catch (Exception ex) when (ex is HttpRequestException or IOException or UnauthorizedAccessException or InvalidDataException)
         {
             Log.Error("LanguageTool installation failed", ex);
-            ShowMessage($"Не вдалося встановити LanguageTool: {ex.Message}", MessageBoxIcon.Warning);
+            ShowMessage($"Could not install LanguageTool: {ex.Message}", MessageBoxIcon.Warning);
             return false;
         }
         finally
@@ -309,7 +309,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         {
             if (await EnsureDictionariesAsync(_settings.Languages, onlyMissing: false))
             {
-                ShowBalloon("Словники оновлено", string.Join(", ", _settings.Languages));
+                ShowBalloon("Dictionaries updated", string.Join(", ", _settings.Languages));
             }
         }
         catch (Exception ex)
@@ -356,9 +356,9 @@ internal sealed class TrayApplicationContext : ApplicationContext
         {
             return;
         }
-        var state = _settings.Enabled ? (_controller.CurrentLanguage ?? "—") : "вимкнено";
-        var grammar = !_settings.GrammarEnabled ? "вимк." : _grammar.IsReady ? "так" : _grammar.IsStarting ? "запуск…" : "помилка";
-        var text = $"Sufler: {state}; граматика: {grammar}";
+        var state = _settings.Enabled ? (_controller.CurrentLanguage ?? "—") : "off";
+        var grammar = !_settings.GrammarEnabled ? "off" : _grammar.IsReady ? "on" : _grammar.IsStarting ? "starting…" : "error";
+        var text = $"Sufler: {state}; grammar: {grammar}";
         _tray.Text = text.Length > 63 ? text[..63] : text;
     }
 

@@ -12,7 +12,7 @@ public static class SuggestionEngine
     private const int ConfidentCompletions = 3;
     private const int MaxTrailingForPreviousWord = 3;
 
-    // Completions and corrections for the word the caret is in.
+    // Completions and corrections for the whole word the caret touches.
     public static List<Suggestion> ForCurrentWord
     (
         SuggestionContext context,
@@ -26,15 +26,19 @@ public static class SuggestionEngine
         {
             return [];
         }
-        var replaceStart = context.WordStart;
+        if (context.WordIsInToken)
+        {
+            return [];
+        }
+        var start = context.WordStart;
         var fragment = word;
         var completions = Complete(fragment, dictionary, token, out var exactPrefixMatches);
-        if (completions.Count == 0 && context.WordHasHyphen)
+        if (completions.Count == 0 && context.WordHasHyphen && context.WordEnd == context.Caret)
         {
             // No known compound starts like this: complete only the part after the last hyphen.
             var hyphen = word.LastIndexOf('-');
             fragment = word[(hyphen + 1)..];
-            replaceStart += hyphen + 1;
+            start += hyphen + 1;
             if (fragment.Length < options.MinWordLength)
             {
                 return [];
@@ -42,7 +46,8 @@ public static class SuggestionEngine
             completions = Complete(fragment, dictionary, token, out exactPrefixMatches);
         }
         var corrections = new List<string>();
-        if (fragment.Length >= 3 && exactPrefixMatches < ConfidentCompletions && !dictionary.IsCorrect(fragment))
+        var wantCorrections = options.IncludeAlternatives || !dictionary.IsCorrect(fragment);
+        if (fragment.Length >= 3 && exactPrefixMatches < ConfidentCompletions && wantCorrections)
         {
             corrections = RankCorrections(fragment, dictionary.Suggest(fragment, token), dictionary);
         }
@@ -57,7 +62,8 @@ public static class SuggestionEngine
             .Take(Math.Max(0, max - correctionSlots))
             .Select(candidate => (Text: candidate, Kind: SuggestionKind.Completion))
             .Concat(corrections.Take(correctionSlots).Select(candidate => (Text: candidate, Kind: SuggestionKind.Correction)));
-        return Materialize(dictionary, options, candidates, replaceStart, fragment, fragment, string.Empty, options.AddSpace);
+        var addSpace = options.AddSpace && context.WordEndsText;
+        return Materialize(dictionary, options, candidates, start, context.WordEnd, fragment, string.Empty, addSpace);
     }
 
     // Corrections for a misspelled word that has just been finished with a space or punctuation.
@@ -74,15 +80,14 @@ public static class SuggestionEngine
         {
             return [];
         }
-        if (context.Trailing.Length > MaxTrailingForPreviousWord || dictionary.IsCorrect(word))
+        if (context.Trailing.Length > MaxTrailingForPreviousWord || context.WordIsInToken || dictionary.IsCorrect(word))
         {
             return [];
         }
         var corrections = RankCorrections(word, dictionary.Suggest(word, token), dictionary);
         token.ThrowIfCancellationRequested();
         var candidates = corrections.Select(candidate => (Text: candidate, Kind: SuggestionKind.Correction));
-        var oldText = word + context.Trailing;
-        return Materialize(dictionary, options, candidates, context.WordStart, word, oldText, context.Trailing, false);
+        return Materialize(dictionary, options, candidates, context.WordStart, context.Caret, word, context.Trailing, false);
     }
 
     private static List<Suggestion> Materialize
@@ -90,9 +95,9 @@ public static class SuggestionEngine
         LanguageDictionary dictionary,
         SuggestionOptions options,
         IEnumerable<(string Text, SuggestionKind Kind)> candidates,
-        int replaceStart,
+        int start,
+        int end,
         string typedWord,
-        string oldText,
         string suffix,
         bool addSpace
     )
@@ -109,7 +114,7 @@ public static class SuggestionEngine
                 continue;
             }
             var newText = text + suffix + (addSpace ? " " : string.Empty);
-            result.Add(new Suggestion(text, string.Empty, kind, replaceStart, oldText, newText) { EndsWithAutoSpace = addSpace });
+            result.Add(new Suggestion(text, string.Empty, kind, start, end, newText) { EndsWithAutoSpace = addSpace });
             if (result.Count >= options.MaxSuggestions)
             {
                 break;

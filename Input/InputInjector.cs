@@ -11,27 +11,45 @@ internal static class InputInjector
 {
     public static readonly UIntPtr Signature = new(0x5355464C);
 
-    public static void Type(EditPlan plan)
+    public static void Type(CaretEdit edit)
     {
-        var inputs = new List<NativeMethods.INPUT>(plan.Backspaces * 2 + plan.Insert.Length * 2);
-        AddBackspaces(inputs, plan.Backspaces);
-        foreach (var c in plan.Insert)
+        var inputs = new List<NativeMethods.INPUT>(edit.Backspaces * 2 + edit.Insert.Length * 2 + 16);
+        AddArrows(inputs, edit.MoveBefore);
+        AddBackspaces(inputs, edit.Backspaces);
+        foreach (var c in edit.Insert)
         {
             inputs.Add(KeyInput(0, c, NativeMethods.KEYEVENTF_UNICODE));
             inputs.Add(KeyInput(0, c, NativeMethods.KEYEVENTF_UNICODE | NativeMethods.KEYEVENTF_KEYUP));
         }
+        AddArrows(inputs, edit.MoveAfter);
         Send(inputs);
     }
 
-    public static void BackspacesAndPaste(int backspaces)
+    // Same as Type, but the new text comes from the clipboard (Ctrl+V).
+    public static void Paste(CaretEdit edit)
     {
-        var inputs = new List<NativeMethods.INPUT>(backspaces * 2 + 4);
-        AddBackspaces(inputs, backspaces);
-        inputs.Add(VirtualKeyInput(VirtualKeys.Control, 0));
-        inputs.Add(VirtualKeyInput(VirtualKeys.V, 0));
-        inputs.Add(VirtualKeyInput(VirtualKeys.V, NativeMethods.KEYEVENTF_KEYUP));
-        inputs.Add(VirtualKeyInput(VirtualKeys.Control, NativeMethods.KEYEVENTF_KEYUP));
+        var inputs = new List<NativeMethods.INPUT>(edit.Backspaces * 2 + 16);
+        AddArrows(inputs, edit.MoveBefore);
+        AddBackspaces(inputs, edit.Backspaces);
+        if (edit.Insert.Length > 0)
+        {
+            inputs.Add(VirtualKeyInput(VirtualKeys.Control, 0));
+            inputs.Add(VirtualKeyInput(VirtualKeys.V, 0));
+            inputs.Add(VirtualKeyInput(VirtualKeys.V, NativeMethods.KEYEVENTF_KEYUP));
+            inputs.Add(VirtualKeyInput(VirtualKeys.Control, NativeMethods.KEYEVENTF_KEYUP));
+        }
+        AddArrows(inputs, edit.MoveAfter);
         Send(inputs);
+    }
+
+    private static void AddArrows(List<NativeMethods.INPUT> inputs, int count)
+    {
+        var key = count < 0 ? VirtualKeys.Left : VirtualKeys.Right;
+        for (var i = 0; i < Math.Abs(count); i++)
+        {
+            inputs.Add(VirtualKeyInput(key, NativeMethods.KEYEVENTF_EXTENDEDKEY));
+            inputs.Add(VirtualKeyInput(key, NativeMethods.KEYEVENTF_EXTENDEDKEY | NativeMethods.KEYEVENTF_KEYUP));
+        }
     }
 
     private static void AddBackspaces(List<NativeMethods.INPUT> inputs, int count)

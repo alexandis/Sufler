@@ -74,7 +74,7 @@ internal static class LanguageToolInstaller
     {
         var archive = Path.Combine(AppPaths.DownloadsDir, fileName);
         await downloader.DownloadAsync(url, archive, title, progress, token);
-        progress?.Report(new DownloadStatus($"{title}: розпакування…", 0, null));
+        progress?.Report(new DownloadStatus($"{title}: extracting…", 0, null));
         await Task.Run
         (
             () =>

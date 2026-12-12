@@ -39,7 +39,8 @@ public sealed class AppSettings
 
     public bool StartWithWindows { get; set; } = true;
 
-    public bool UseUiAutomationForCaret { get; set; } = true;
+    // Read the text around the caret and the caret position through UI Automation.
+    public bool UseUiAutomation { get; set; } = true;
 
     public bool GrammarEnabled { get; set; }
 

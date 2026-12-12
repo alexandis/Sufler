@@ -4,7 +4,7 @@ using System.Linq;
 
 namespace Sufler.Core;
 
-public sealed record LanguageInfo(string Code, string DisplayName, string HunspellPath, string LanguageToolCode)
+public sealed record LanguageInfo(string Code, string DisplayName, string HunspellPath, string LanguageToolCode, Script Script)
 {
     public string AffixUrl => LanguageCatalog.DictionaryBaseUrl + HunspellPath + ".aff";
 
@@ -21,14 +21,14 @@ public static class LanguageCatalog
 
     public static IReadOnlyList<LanguageInfo> All { get; } =
     [
-        new("uk", "Українська", "uk_UA/uk_UA", "uk-UA"),
-        new("en", "English (US)", "en/en_US", "en-US"),
-        new("es", "Español", "es/es_ES", "es"),
-        new("ru", "Русский", "ru_RU/ru_RU", "ru-RU"),
-        new("de", "Deutsch", "de/de_DE_frami", "de-DE"),
-        new("pl", "Polski", "pl_PL/pl_PL", "pl-PL"),
-        new("it", "Italiano", "it_IT/it_IT", "it"),
-        new("pt", "Português", "pt_PT/pt_PT", "pt-PT")
+        new("uk", "Ukrainian", "uk_UA/uk_UA", "uk-UA", Script.Cyrillic),
+        new("en", "English (US)", "en/en_US", "en-US", Script.Latin),
+        new("es", "Spanish", "es/es_ES", "es", Script.Latin),
+        new("ru", "Russian", "ru_RU/ru_RU", "ru-RU", Script.Cyrillic),
+        new("de", "German", "de/de_DE_frami", "de-DE", Script.Latin),
+        new("pl", "Polish", "pl_PL/pl_PL", "pl-PL", Script.Latin),
+        new("it", "Italian", "it_IT/it_IT", "it", Script.Latin),
+        new("pt", "Portuguese", "pt_PT/pt_PT", "pt-PT", Script.Latin)
     ];
 
     public static LanguageInfo? Find(string code)

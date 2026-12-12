@@ -7,7 +7,8 @@ using Sufler.Native;
 
 namespace Sufler.Input;
 
-// Reports mouse button presses: a click may move the caret, so the typed-text mirror becomes invalid.
+// Reports mouse clicks: a click may move the caret, so the typed-text mirror becomes invalid,
+// and a click inside a word is a request to see suggestions for it.
 internal sealed class MouseHook : IDisposable
 {
     private readonly NativeMethods.LowLevelHookProc _callback;
@@ -19,6 +20,8 @@ internal sealed class MouseHook : IDisposable
     }
 
     public Action<Point>? ButtonDown { get; set; }
+
+    public Action<Point>? LeftButtonUp { get; set; }
 
     public void Install()
     {
@@ -44,17 +47,21 @@ internal sealed class MouseHook : IDisposable
 
     private IntPtr HookCallback(int code, IntPtr wParam, IntPtr lParam)
     {
-        var handler = ButtonDown;
-        if (code >= 0 && handler != null && IsButtonDown(wParam.ToInt32()))
+        if (code >= 0)
         {
-            var data = Marshal.PtrToStructure<NativeMethods.MSLLHOOKSTRUCT>(lParam);
-            try
+            var message = wParam.ToInt32();
+            var handler = IsButtonDown(message) ? ButtonDown : message == NativeMethods.WM_LBUTTONUP ? LeftButtonUp : null;
+            if (handler != null)
             {
-                handler(new Point(data.pt.X, data.pt.Y));
-            }
-            catch (Exception ex)
-            {
-                Log.Error("Mouse hook handler failed", ex);
+                var data = Marshal.PtrToStructure<NativeMethods.MSLLHOOKSTRUCT>(lParam);
+                try
+                {
+                    handler(new Point(data.pt.X, data.pt.Y));
+                }
+                catch (Exception ex)
+                {
+                    Log.Error("Mouse hook handler failed", ex);
+                }
             }
         }
         return NativeMethods.CallNextHookEx(_handle, code, wParam, lParam);

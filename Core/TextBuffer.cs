@@ -53,10 +53,12 @@ public sealed class TextBuffer
         Version++;
     }
 
-    public void ReplaceTail(int start, string replacement)
+    // Used after an edit made by this program: the text before the caret is known again.
+    public void Replace(string textBeforeCaret, bool paragraphStart)
     {
-        _text.Remove(start, _text.Length - start);
-        _text.Append(replacement);
+        _text.Clear();
+        _text.Append(textBeforeCaret.Length > MaxLength ? textBeforeCaret[^MaxLength..] : textBeforeCaret);
+        StartsAtParagraph = paragraphStart && textBeforeCaret.Length <= MaxLength;
         Version++;
     }
 }

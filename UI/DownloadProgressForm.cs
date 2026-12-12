@@ -13,12 +13,12 @@ internal sealed class DownloadProgressForm : Form
     private readonly Label _title = new() { AutoSize = true, Margin = new Padding(0, 0, 0, 8) };
     private readonly ProgressBar _progress = new() { Minimum = 0, Maximum = ProgressScale, Width = 420, Height = 20 };
     private readonly Label _details = new() { AutoSize = true, Margin = new Padding(0, 6, 0, 8) };
-    private readonly Button _cancel = new() { Text = "Скасувати", AutoSize = true, Anchor = AnchorStyles.Right };
+    private readonly Button _cancel = new() { Text = "Cancel", AutoSize = true, Anchor = AnchorStyles.Right };
     private readonly CancellationTokenSource _cancellation = new();
 
     public DownloadProgressForm()
     {
-        Text = "Sufler — завантаження";
+        Text = "Sufler — downloading";
         Icon = AppIcons.Window;
         Font = SystemFonts.MessageBoxFont;
         AutoScaleMode = AutoScaleMode.Dpi;
@@ -40,7 +40,7 @@ internal sealed class DownloadProgressForm : Form
         layout.Controls.Add(_details);
         layout.Controls.Add(_cancel);
         Controls.Add(layout);
-        _title.Text = "Підготовка…";
+        _title.Text = "Preparing…";
         _cancel.Click += (_, _) => Cancel();
     }
 
@@ -89,11 +89,11 @@ internal sealed class DownloadProgressForm : Form
         {
             _progress.Style = ProgressBarStyle.Continuous;
             _progress.Value = (int)Math.Clamp(status.Received * ProgressScale / total, 0, ProgressScale);
-            _details.Text = $"{Megabytes(status.Received)} з {Megabytes(total)} МБ";
+            _details.Text = $"{Megabytes(status.Received)} of {Megabytes(total)} MB";
             return;
         }
         _progress.Style = ProgressBarStyle.Marquee;
-        _details.Text = status.Received > 0 ? $"{Megabytes(status.Received)} МБ" : string.Empty;
+        _details.Text = status.Received > 0 ? $"{Megabytes(status.Received)} MB" : string.Empty;
     }
 
     private static string Megabytes(long bytes)

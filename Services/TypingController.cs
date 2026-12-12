@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
@@ -15,10 +16,13 @@ using Sufler.UI;
 
 namespace Sufler.Services;
 
-// Watches keystrokes system-wide, mirrors the text before the caret, asks the engines
-// for suggestions after a pause and applies the chosen one by typing into the focused window.
+// Watches keystrokes and clicks system-wide, reads the text around the caret (through UI Automation,
+// or from its own mirror of typed text), asks the engines for suggestions after a pause and applies
+// the chosen one by sending keystrokes to the focused window.
 internal sealed class TypingController : IDisposable
 {
+    private const int LongInsertLength = 200;
+    private const int ModifierWaitSteps = 40;
     private static readonly string[] UnknownSentenceStartRules = ["UPPERCASE_SENTENCE_START"];
 
     private readonly DictionaryManager _dictionaries;
@@ -29,6 +33,7 @@ internal sealed class TypingController : IDisposable
     private readonly ForegroundWatcher _foregroundWatcher = new();
     private readonly KeyTranslator _translator = new();
     private readonly TextBuffer _buffer = new();
+    private readonly GrammarMemory _grammarMemory = new();
     private readonly System.Windows.Forms.Timer _timer = new();
     private readonly HashSet<uint> _swallowedKeyUps = [];
     private readonly Dictionary<uint, string> _processNames = [];
@@ -45,8 +50,11 @@ internal sealed class TypingController : IDisposable
     private bool _capsHeld;
     private char? _pendingDeadKey;
     private bool _autoSpacePending;
+    private Trigger _pendingTrigger;
     private CancellationTokenSource? _requestCancellation;
     private IReadOnlyList<Suggestion> _items = [];
+    private IReadOnlyList<string> _itemsGrammarKeys = [];
+    private TextSnapshot? _itemsSnapshot;
     private int _itemsVersion = -1;
 
     public TypingController(AppSettings settings, DictionaryManager dictionaries, GrammarService grammar, SuggestionPopup popup)
@@ -56,12 +64,19 @@ internal sealed class TypingController : IDisposable
         _grammar = grammar;
         _popup = popup;
         _popup.FontSizePoints = settings.FontSize;
-        _popup.ItemChosen += Accept;
+        _popup.ItemChosen += index => _ = AcceptAsync(index);
         _capsLock = Control.IsKeyLocked(Keys.CapsLock);
         _timer.Tick += OnTimerTick;
         _keyboardHook.Handler = OnKey;
         _mouseHook.ButtonDown = OnMouseButtonDown;
+        _mouseHook.LeftButtonUp = OnLeftButtonUp;
         _foregroundWatcher.Changed = OnForegroundChanged;
+    }
+
+    private enum Trigger
+    {
+        Typing,
+        Click
     }
 
     // Language code (or null) and raw keyboard layout of the focused window.
@@ -162,9 +177,10 @@ internal sealed class TypingController : IDisposable
             case VirtualKeys.Return when _popup.HasSelection && !modifiers.Shift:
                 var index = _popup.SelectedIndex;
                 // Typing from inside the hook callback is not safe; do it right after.
-                Post(() => Accept(index));
+                Post(() => _ = AcceptAsync(index));
                 return true;
             case VirtualKeys.Escape:
+                _grammarMemory.Dismiss(_itemsGrammarKeys);
                 CancelPending();
                 HidePopup();
                 return true;
@@ -192,7 +208,7 @@ internal sealed class TypingController : IDisposable
                 _pendingDeadKey = null;
                 _autoSpacePending = false;
                 _buffer.Backspace();
-                ScheduleSuggestions();
+                ScheduleSuggestions(Trigger.Typing);
                 return false;
             case VirtualKeys.Return:
                 ResetBuffer(true);
@@ -262,14 +278,14 @@ internal sealed class TypingController : IDisposable
             var replacement = text + " ";
             _buffer.Backspace();
             _buffer.Append(replacement);
-            Post(() => InputInjector.Type(new EditPlan(1, replacement)));
-            ScheduleSuggestions();
+            Post(() => InputInjector.Type(new CaretEdit(0, 1, replacement, 0)));
+            ScheduleSuggestions(Trigger.Typing);
             return true;
         }
         _autoSpacePending = false;
         RememberApostrophe(text);
         _buffer.Append(text);
-        ScheduleSuggestions();
+        ScheduleSuggestions(Trigger.Typing);
         return false;
     }
 
@@ -293,12 +309,22 @@ internal sealed class TypingController : IDisposable
         }
     }
 
+    // A click puts the caret somewhere in the text: offer suggestions for the word there.
+    private void OnLeftButtonUp(Point point)
+    {
+        if (!_settings.Enabled || !_settings.UseUiAutomation || (_popup.Visible && _popup.Bounds.Contains(point)))
+        {
+            return;
+        }
+        Post(() => ScheduleSuggestions(Trigger.Click));
+    }
+
     private async void OnTimerTick(object? sender, EventArgs e)
     {
         _timer.Stop();
         try
         {
-            await RequestSuggestionsAsync();
+            await RequestSuggestionsAsync(_pendingTrigger);
         }
         catch (OperationCanceledException)
         {
@@ -309,54 +335,42 @@ internal sealed class TypingController : IDisposable
         }
     }
 
-    private async Task RequestSuggestionsAsync()
+    private async Task RequestSuggestionsAsync(Trigger trigger)
     {
-        var language = _language;
-        if (!_settings.Enabled || _targetExcluded || language == null)
+        if (!_settings.Enabled)
         {
             return;
         }
-        var version = _buffer.Version;
-        var context = SuggestionContext.Analyze(_buffer.Text, _buffer.StartsAtParagraph);
-        if (context.Kind == ContextKind.None)
+        if (trigger == Trigger.Click)
+        {
+            // No key was pressed, so the focused window may have changed since the last check.
+            RefreshTarget();
+        }
+        if (_targetExcluded)
         {
             return;
         }
         _requestCancellation?.Cancel();
         _requestCancellation = new CancellationTokenSource();
         var token = _requestCancellation.Token;
-        var dictionary = _dictionaries.TryGet(language);
-        var options = new SuggestionOptions
-        (
-            _settings.MaxSuggestions,
-            _settings.MinWordLength,
-            _settings.AddSpaceAfterCompletion,
-            _apostropheStyles.GetValueOrDefault(language, TextRules.AsciiApostrophe)
-        );
-        IReadOnlyList<Suggestion> items = [];
-        if (context.Kind == ContextKind.InWord)
+        var version = _buffer.Version;
+        var snapshot = await TakeSnapshotAsync(trigger);
+        if (snapshot == null || token.IsCancellationRequested || version != _buffer.Version)
         {
-            if (dictionary != null)
-            {
-                items = await Task.Run(() => SuggestionEngine.ForCurrentWord(context, dictionary, options, token), token);
-            }
+            return;
         }
-        else if (_settings.GrammarEnabled && _grammar.IsReady && context.SentenceWordCount >= 2)
+        var context = SuggestionContext.Analyze(snapshot);
+        var language = ResolveLanguage(context);
+        if (language == null)
         {
-            var grammarLanguage = LanguageCatalog.Find(language)?.LanguageToolCode ?? language;
-            var disabledRules = context.SentenceStartIsKnown ? Array.Empty<string>() : UnknownSentenceStartRules;
-            var matches = await _grammar.CheckAsync(context.Sentence, grammarLanguage, disabledRules, token);
-            items = GrammarSuggestionBuilder.Build(context, matches, _settings.MaxSuggestions);
+            return;
         }
-        else if (_settings.CorrectPreviousWord && dictionary != null)
-        {
-            items = await Task.Run(() => SuggestionEngine.ForPreviousWord(context, dictionary, options, token), token);
-        }
+        var (items, grammarKeys) = await BuildSuggestionsAsync(trigger, context, language, token);
         if (items.Count == 0 || token.IsCancellationRequested || version != _buffer.Version)
         {
             return;
         }
-        var caret = await CaretLocator.LocateAsync(_foregroundWindow, _settings.UseUiAutomationForCaret);
+        var caret = await CaretLocator.LocateAsync(_foregroundWindow, _settings.UseUiAutomation);
         if (token.IsCancellationRequested || version != _buffer.Version)
         {
             return;
@@ -364,36 +378,203 @@ internal sealed class TypingController : IDisposable
         // Without a known caret the list appears under the mouse pointer.
         var anchor = caret ?? new Rectangle(Cursor.Position, new Size(1, 20));
         _items = items;
+        _itemsGrammarKeys = grammarKeys;
+        _itemsSnapshot = snapshot;
         _itemsVersion = version;
+        _grammarMemory.MarkShown(grammarKeys);
         _popup.ShowItems(items, anchor);
     }
 
-    private void Accept(int index)
+    // Prefers the real text of the field; falls back to the typed-text mirror when the field does not
+    // expose its text or disagrees with what was typed.
+    private async Task<TextSnapshot?> TakeSnapshotAsync(Trigger trigger)
     {
-        if (index < 0 || index >= _items.Count || _itemsVersion != _buffer.Version)
+        var typed = trigger == Trigger.Typing ? TextSnapshot.FromTyping(_buffer.Text, _buffer.StartsAtParagraph) : null;
+        if (!_settings.UseUiAutomation)
+        {
+            return typed;
+        }
+        var field = await UiaTextReader.ReadAsync();
+        if (field is { IsPassword: true })
+        {
+            ResetBuffer(false);
+            return null;
+        }
+        if (field == null || field.Before.Contains('\uFFFC') || field.After.Contains('\uFFFC'))
+        {
+            // U+FFFC marks embedded objects (images, emoji pictures): caret moves over them are unpredictable.
+            return typed;
+        }
+        var snapshot = TextSnapshot.FromField(field.Before, field.After, field.ReachedStart);
+        if (typed != null && typed.Before.Length > 0 && !Agrees(snapshot.Before, typed.Before))
+        {
+            return typed;
+        }
+        return snapshot;
+    }
+
+    private static bool Agrees(string fieldBefore, string typed)
+    {
+        return fieldBefore.EndsWith(typed, StringComparison.Ordinal) || typed.EndsWith(fieldBefore, StringComparison.Ordinal);
+    }
+
+    private async Task<(List<Suggestion> Items, IReadOnlyList<string> GrammarKeys)> BuildSuggestionsAsync
+    (
+        Trigger trigger,
+        SuggestionContext context,
+        string language,
+        CancellationToken token
+    )
+    {
+        var dictionary = _dictionaries.TryGet(language);
+        var grammarReady = _settings.GrammarEnabled && _grammar.IsReady && context.ParagraphWordCount >= 2;
+        var options = new SuggestionOptions
+        (
+            _settings.MaxSuggestions,
+            _settings.MinWordLength,
+            _settings.AddSpaceAfterCompletion && trigger == Trigger.Typing,
+            _apostropheStyles.GetValueOrDefault(language, TextRules.AsciiApostrophe),
+            trigger == Trigger.Click
+        );
+        var grammar = GrammarSuggestions.Empty;
+        var words = new List<Suggestion>();
+        switch (context.Kind)
+        {
+            case ContextKind.InWord:
+                if (trigger == Trigger.Click && grammarReady)
+                {
+                    grammar = await CheckGrammarAsync(context, language, false, true, token);
+                }
+                if (dictionary != null)
+                {
+                    words = await Task.Run(() => SuggestionEngine.ForCurrentWord(context, dictionary, options, token), token);
+                }
+                break;
+            case ContextKind.AfterWord when grammarReady:
+                grammar = await CheckGrammarAsync(context, language, trigger == Trigger.Typing, false, token);
+                break;
+            case ContextKind.AfterWord when _settings.CorrectPreviousWord && dictionary != null:
+                words = await Task.Run(() => SuggestionEngine.ForPreviousWord(context, dictionary, options, token), token);
+                break;
+            case ContextKind.None when trigger == Trigger.Click && grammarReady:
+                grammar = await CheckGrammarAsync(context, language, false, false, token);
+                break;
+        }
+        var items = grammar.Items.Concat(words).Take(_settings.MaxSuggestions).ToList();
+        return (items, grammar.Keys);
+    }
+
+    private async Task<GrammarSuggestions> CheckGrammarAsync
+    (
+        SuggestionContext context,
+        string language,
+        bool onlyNewFindings,
+        bool focusOnWord,
+        CancellationToken token
+    )
+    {
+        var grammarLanguage = LanguageCatalog.Find(language)?.LanguageToolCode ?? language;
+        var disabledRules = context.ParagraphStartKnown ? Array.Empty<string>() : UnknownSentenceStartRules;
+        var matches = await _grammar.CheckAsync(context.Text, grammarLanguage, disabledRules, token);
+        return GrammarSuggestionBuilder.Build
+        (
+            context,
+            matches,
+            _settings.MaxSuggestions,
+            _grammarMemory,
+            onlyNewFindings,
+            focusOnWord
+        );
+    }
+
+    // The keyboard layout decides the language, unless the word is written in another script
+    // (e.g. a Spanish word clicked while the Ukrainian layout is active).
+    private string? ResolveLanguage(SuggestionContext context)
+    {
+        var script = TextRules.DetectScript(context.Kind == ContextKind.None ? context.Text : context.Word);
+        if (script == Script.Unknown || LanguageCatalog.Find(_language ?? string.Empty)?.Script == script)
+        {
+            return _language;
+        }
+        var match = _settings.Languages.FirstOrDefault(code => LanguageCatalog.Find(code)?.Script == script);
+        return match ?? _language;
+    }
+
+    private async Task AcceptAsync(int index)
+    {
+        var snapshot = _itemsSnapshot;
+        if (index < 0 || index >= _items.Count || snapshot == null || _itemsVersion != _buffer.Version)
         {
             HidePopup();
             return;
         }
         var item = _items[index];
+        var version = _buffer.Version;
         HidePopup();
-        var text = _buffer.Text;
-        if (item.ReplaceStart > text.Length
-            || !string.Equals(text[item.ReplaceStart..], item.OldText, StringComparison.Ordinal))
+        try
         {
-            return;
+            if (snapshot.FromUiAutomation && !await IsUnchangedAsync(snapshot))
+            {
+                Log.Warn("Text changed before the suggestion was applied; nothing was typed");
+                return;
+            }
+            if (!await WaitForModifiersReleasedAsync() || version != _buffer.Version)
+            {
+                return;
+            }
+            var edit = CaretEdit.Create
+            (
+                snapshot.Text,
+                snapshot.Caret,
+                item.Start,
+                item.End,
+                item.NewText,
+                item.CaretToEnd,
+                out var newText,
+                out var newCaret
+            );
+            if (UseClipboard() || edit.Insert.Length > LongInsertLength)
+            {
+                await ClipboardPaster.PasteAsync(edit);
+            }
+            else
+            {
+                InputInjector.Type(edit);
+            }
+            _buffer.Replace(newText[..newCaret], snapshot.ParagraphStartKnown);
+            _autoSpacePending = item.EndsWithAutoSpace;
         }
-        var plan = EditPlan.Create(item.OldText, item.NewText);
-        _buffer.ReplaceTail(item.ReplaceStart, item.NewText);
-        _autoSpacePending = item.EndsWithAutoSpace;
-        if (UseClipboard() && plan.Insert.Length > 0)
+        catch (Exception ex)
         {
-            _ = ClipboardPaster.PasteAsync(plan);
+            Log.Error("Applying a suggestion failed", ex);
         }
-        else
+    }
+
+    private static async Task<bool> IsUnchangedAsync(TextSnapshot snapshot)
+    {
+        var field = await UiaTextReader.ReadAsync();
+        if (field == null || field.IsPassword)
         {
-            InputInjector.Type(plan);
+            return false;
         }
+        var current = TextSnapshot.FromField(field.Before, field.After, field.ReachedStart);
+        return current.Before == snapshot.Before && current.After == snapshot.After;
+    }
+
+    // Arrow keys pressed while Shift or Ctrl is still held would select or jump instead of moving by one character.
+    private async Task<bool> WaitForModifiersReleasedAsync()
+    {
+        for (var step = 0; step < ModifierWaitSteps; step++)
+        {
+            var modifiers = Modifiers.Capture(_capsLock);
+            if (!modifiers.Shift && !modifiers.Ctrl && !modifiers.PlainAlt && !modifiers.Win)
+            {
+                return true;
+            }
+            await Task.Delay(25);
+        }
+        Log.Warn("Modifier keys stayed pressed; the suggestion was not applied");
+        return false;
     }
 
     private bool UseClipboard()
@@ -476,7 +657,7 @@ internal sealed class TypingController : IDisposable
         }
     }
 
-    // Classic Win32 / WinForms password boxes only; browsers and other frameworks do not expose this.
+    // Classic Win32 / WinForms password boxes; other frameworks are detected through UI Automation.
     private static bool IsPasswordField(IntPtr window)
     {
         if (window == IntPtr.Zero)
@@ -501,12 +682,13 @@ internal sealed class TypingController : IDisposable
         }
     }
 
-    private void ScheduleSuggestions()
+    private void ScheduleSuggestions(Trigger trigger)
     {
         CancelPending();
         HidePopup();
         if (_settings.Enabled)
         {
+            _pendingTrigger = trigger;
             _timer.Interval = _settings.DelayMs;
             _timer.Start();
         }
@@ -535,6 +717,8 @@ internal sealed class TypingController : IDisposable
             _popup.Hide();
         }
         _items = [];
+        _itemsGrammarKeys = [];
+        _itemsSnapshot = null;
         _itemsVersion = -1;
     }
 

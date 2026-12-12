@@ -4,6 +4,13 @@ using System.Text;
 
 namespace Sufler.Core;
 
+public enum Script
+{
+    Unknown,
+    Latin,
+    Cyrillic
+}
+
 public enum CasePattern
 {
     Lower,
@@ -18,7 +25,7 @@ public static class TextRules
 
     public static bool IsApostrophe(char c)
     {
-        return c == '\'' || c == '’' || c == 'ʼ';
+        return c == '\'' || c == '\u2019' || c == '\u02BC';
     }
 
     public static bool IsWordChar(char c)
@@ -36,9 +43,27 @@ public static class TextRules
         return category is UnicodeCategory.NonSpacingMark or UnicodeCategory.SpacingCombiningMark or UnicodeCategory.EnclosingMark;
     }
 
+    // Script of the first letter, enough to tell which dictionary a word can belong to.
+    public static Script DetectScript(string word)
+    {
+        foreach (var c in word)
+        {
+            if (!char.IsLetter(c))
+            {
+                continue;
+            }
+            if (c is >= '\u0400' and <= '\u052F')
+            {
+                return Script.Cyrillic;
+            }
+            return c <= '\u024F' || c is >= '\u1E00' and <= '\u1EFF' ? Script.Latin : Script.Unknown;
+        }
+        return Script.Unknown;
+    }
+
     public static bool IsSentenceTerminator(char c)
     {
-        return c is '.' or '!' or '?' or '…';
+        return c is '.' or '!' or '?' or '\u2026';
     }
 
     public static bool IsClosingPunctuation(string text)
@@ -65,11 +90,11 @@ public static class TextRules
 
     public static string NormalizeApostrophes(string text)
     {
-        if (text.IndexOfAny(['’', 'ʼ']) < 0)
+        if (text.IndexOfAny(['\u2019', '\u02BC']) < 0)
         {
             return text;
         }
-        return text.Replace('’', AsciiApostrophe).Replace('ʼ', AsciiApostrophe);
+        return text.Replace('\u2019', AsciiApostrophe).Replace('\u02BC', AsciiApostrophe);
     }
 
     public static char? FindApostrophe(string text)
