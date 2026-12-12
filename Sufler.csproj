@@ -17,8 +17,9 @@
     <Description>System-wide word suggestions and grammar correction for Windows</Description>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <ApplicationIcon>Assets\Sufler.ico</ApplicationIcon>
-    <!-- The project sits in the repository root: keep helper folders out of the build. -->
-    <DefaultItemExcludes>$(DefaultItemExcludes);tools/**;publish/**</DefaultItemExcludes>
+    <!-- The project sits in the repository root: keep helper folders and any stray
+         build output (e.g. bin/obj left from the old nested layout) out of the build. -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);tools/**;publish/**;**/bin/**;**/obj/**</DefaultItemExcludes>
   </PropertyGroup>
 
   <ItemGroup>
