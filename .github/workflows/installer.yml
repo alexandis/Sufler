@@ -1,5 +1,5 @@
-# Builds and tests the installer. A tag like v1.2.0 also publishes it as a GitHub release;
-# "Run workflow" on the Actions tab builds a test installer (artifact only).
+# Builds and tests the installer and the portable exe. A tag like v1.2.0 also publishes both
+# as a GitHub release; "Run workflow" on the Actions tab builds test copies (artifact only).
 name: Installer
 
 on:
@@ -49,13 +49,30 @@ jobs:
         shell: pwsh
         run: ./.github/scripts/test-installer.ps1 -Setup 'installer/out/Sufler-Setup-${{ steps.version.outputs.value }}.exe'
 
+      - name: Build portable exe
+        shell: pwsh
+        run: |
+          $version = '${{ steps.version.outputs.value }}'
+          $numericVersion = ($version -split '[-+]')[0]
+          dotnet publish Sufler.csproj -p:PublishProfile=Portable "-p:Version=$numericVersion" "-p:InformationalVersion=$version"
+          if ($LASTEXITCODE -ne 0)
+          {
+              throw "dotnet publish failed with exit code $LASTEXITCODE"
+          }
+          Compress-Archive -Path publish/portable/Sufler.exe -DestinationPath "publish/Sufler-Portable-$version.zip" -Force
+
+      - name: Test portable exe
+        shell: pwsh
+        run: ./.github/scripts/test-portable.ps1 -Exe 'publish/portable/Sufler.exe'
+
       - uses: actions/upload-artifact@v6
         if: always()
         with:
-          name: Sufler-Setup-${{ steps.version.outputs.value }}
+          name: Sufler-${{ steps.version.outputs.value }}
           path: |
             installer/out/Sufler-Setup-*.exe
             installer/out/logs/
+            publish/Sufler-Portable-*.zip
           if-no-files-found: ignore
 
       - name: Publish release
@@ -65,7 +82,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $version = '${{ steps.version.outputs.value }}'
-          gh release create $env:GITHUB_REF_NAME "installer/out/Sufler-Setup-$version.exe" --title "Sufler $version" --generate-notes
+          gh release create $env:GITHUB_REF_NAME "installer/out/Sufler-Setup-$version.exe" "publish/Sufler-Portable-$version.zip" --title "Sufler $version" --generate-notes
           if ($LASTEXITCODE -ne 0)
           {
               throw "gh release create failed with exit code $LASTEXITCODE"

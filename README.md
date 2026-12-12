@@ -8,7 +8,7 @@ Sufler is a background Windows program that works in any application — text ed
 
 ## Installation
 
-Download `Sufler-Setup-<version>.exe` from the repository's **Releases** page and run it.
+Download `Sufler-Setup-<version>.exe` from the repository's **Releases** page and run it. Or take `Sufler-Portable-<version>.zip` from the same page: it holds a single `Sufler.exe` that runs from any folder (see [Using the portable exe](#using-the-portable-exe)).
 
 - No administrator rights are needed: Sufler is installed for the current user into `%LOCALAPPDATA%\Programs\Sufler`.
 - Nothing else has to be installed first: the .NET runtime is included. Language data is downloaded on the first start (see below).
@@ -18,17 +18,24 @@ Download `Sufler-Setup-<version>.exe` from the repository's **Releases** page an
 
 ## Building
 
-Requires Visual Studio 2026 or the .NET 10 SDK.
+Requires Visual Studio 2026 or the .NET 10 SDK. Clone the repository (in Visual Studio: **Clone a repository**, then paste the repository URL) and pick one of these:
 
-1. Open `Sufler.slnx` in Visual Studio 2026, choose **Release** and build.
-2. To build the installer locally, run `powershell -ExecutionPolicy Bypass -File installer\build-installer.ps1`. It needs only the .NET SDK: it downloads a pinned, hash-checked Inno Setup into `installer\.tools` and writes `installer\out\Sufler-Setup-<version>.exe`.
+- **Portable exe** — a single self-contained `Sufler.exe` (about 70 MB) that runs from any folder, with no .NET installed. In Visual Studio: right-click the **Sufler** project → **Publish…** → profile **Portable** → **Publish**. Or from the command line: `dotnet publish Sufler.csproj -p:PublishProfile=Portable`. The result is `publish\portable\Sufler.exe`.
+- **Installer** — run `powershell -ExecutionPolicy Bypass -File installer\build-installer.ps1`. It needs only the .NET SDK: it downloads a pinned, hash-checked Inno Setup into `installer\.tools` and writes `installer\out\Sufler-Setup-<version>.exe`.
+- **Development build** — open `Sufler.slnx`, choose **Release** and build. This build needs the .NET 10 Desktop Runtime, which comes with Visual Studio.
+
+### Using the portable exe
+
+- Put `Sufler.exe` in any folder you like and start it. Each start registers the exe's current location for autostart, so after moving it, start it once from the new place.
+- To update: **Exit** from the tray menu, replace `Sufler.exe`, start it again.
+- To remove: turn off **Start with Windows** in the settings, **Exit**, delete `Sufler.exe`. Downloaded dictionaries, the grammar checker and the settings stay in `%LOCALAPPDATA%\Sufler`; delete that folder too if you don't need them.
 
 ## Releasing
 
-The **Installer** workflow (GitHub Actions) builds the installer on a Windows machine and tests it: install, start, upgrade over a running instance and uninstall.
+The **Installer** workflow (GitHub Actions) builds the installer and the portable exe on a Windows machine and tests them: install, start, upgrade over a running instance and uninstall; the portable exe is started from an arbitrary folder and asked to exit.
 
-- Push a tag to publish a release: `git tag v1.2.0` and `git push origin v1.2.0`. The version is taken from the tag, and the installer is attached to the new release.
-- **Actions → Installer → Run workflow** builds a test installer without a release; it is attached to the run as an artifact.
+- Push a tag to publish a release: `git tag v1.2.0` and `git push origin v1.2.0`. The version is taken from the tag; `Sufler-Setup-<version>.exe` and `Sufler-Portable-<version>.zip` are attached to the new release.
+- **Actions → Installer → Run workflow** builds test copies without a release; they are attached to the run as an artifact.
 
 ## First start
 
