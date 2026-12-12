@@ -56,7 +56,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         menu.Items.Add("Відкрити теку з даними", null, OnOpenDataFolder);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Вихід", null, OnExit);
-        _icon = TrayIconFactory.Create();
+        _icon = AppIcons.Load(SystemInformation.SmallIconSize);
         _tray = new NotifyIcon { Icon = _icon, Text = "Sufler", ContextMenuStrip = menu, Visible = true };
         _tray.DoubleClick += OnOpenSettings;
         try

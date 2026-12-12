@@ -19,6 +19,7 @@ internal sealed class DownloadProgressForm : Form
     public DownloadProgressForm()
     {
         Text = "Sufler — завантаження";
+        Icon = AppIcons.Window;
         Font = SystemFonts.MessageBoxFont;
         AutoScaleMode = AutoScaleMode.Dpi;
         FormBorderStyle = FormBorderStyle.FixedDialog;

@@ -27,6 +27,7 @@ internal sealed class SettingsForm : Form
     {
         Settings = settings.Clone();
         Text = "Sufler — налаштування";
+        Icon = AppIcons.Window;
         Font = SystemFonts.MessageBoxFont;
         AutoScaleMode = AutoScaleMode.Dpi;
         FormBorderStyle = FormBorderStyle.FixedDialog;

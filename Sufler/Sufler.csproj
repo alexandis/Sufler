@@ -16,10 +16,15 @@
     <Product>Sufler</Product>
     <Description>System-wide word suggestions and grammar correction for Windows</Description>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <ApplicationIcon>Assets\Sufler.ico</ApplicationIcon>
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="WeCantSpell.Hunspell" Version="7.0.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Assets\Sufler.ico" LogicalName="Sufler.ico" />
   </ItemGroup>
 
 </Project>
