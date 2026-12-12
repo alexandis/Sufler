@@ -3,3 +3,5 @@ obj/
 .vs/
 *.user
 publish/
+installer/out/
+installer/.tools/

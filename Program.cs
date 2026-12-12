@@ -11,10 +11,14 @@ namespace Sufler;
 
 internal static class Program
 {
+    // The installer uses these names to find a running instance and ask it to exit.
+    public const string SingleInstanceMutexName = @"Local\Sufler.SingleInstance";
+    public const string ExitEventName = @"Local\Sufler.Exit";
+
     [STAThread]
     private static void Main()
     {
-        using var mutex = new Mutex(true, @"Local\Sufler.SingleInstance", out var createdNew);
+        using var mutex = new Mutex(true, SingleInstanceMutexName, out var createdNew);
         if (!createdNew)
         {
             return;

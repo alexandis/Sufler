@@ -6,22 +6,29 @@
 
 Sufler is a background Windows program that works in any application — text editors, browsers, messengers built with Qt, Electron or WebView2. While you type, it shows a small popup with word completions and spelling corrections in the language of the current keyboard layout, and, optionally, grammar fixes for the whole paragraph. Everything runs offline: dictionaries and LanguageTool are downloaded once.
 
-## Requirements
+## Installation
 
-- Windows 10 version 1607 or later, or Windows 11.
-- Visual Studio 2026 (or the .NET 10 SDK) to build.
-- The .NET 10 Desktop Runtime to run a framework-dependent build.
+Download `Sufler-Setup-<version>.exe` from the repository's **Releases** page and run it.
+
+- No administrator rights are needed: Sufler is installed for the current user into `%LOCALAPPDATA%\Programs\Sufler`.
+- Nothing else has to be installed first: the .NET runtime is included. Language data is downloaded on the first start (see below).
+- Windows 10 version 1607 or later, or Windows 11, on an x64 PC.
+- The installer is not code-signed, so SmartScreen may warn about an unknown publisher: choose **More info → Run anyway**.
+- Installing a newer version over a running Sufler closes it first. Uninstalling (Settings → Apps) asks whether to delete the downloaded dictionaries, the grammar checker and the settings in `%LOCALAPPDATA%\Sufler`.
 
 ## Building
 
+Requires Visual Studio 2026 or the .NET 10 SDK.
+
 1. Open `Sufler.slnx` in Visual Studio 2026, choose **Release** and build.
-2. Or build a single executable without the bundled runtime:
+2. To build the installer locally, run `powershell -ExecutionPolicy Bypass -File installer\build-installer.ps1`. It needs only the .NET SDK: it downloads a pinned, hash-checked Inno Setup into `installer\.tools` and writes `installer\out\Sufler-Setup-<version>.exe`.
 
-   ```
-   dotnet publish Sufler.csproj -c Release -r win-x64 -p:SelfContained=false -p:PublishSingleFile=true -o publish
-   ```
+## Releasing
 
-3. Copy `Sufler.exe` to a permanent folder (for example `%LOCALAPPDATA%\Programs\Sufler`) and start it from there. Autostart registers the path of the executable that is running.
+The **Installer** workflow (GitHub Actions) builds the installer on a Windows machine and tests it: install, start, upgrade over a running instance and uninstall.
+
+- Push a tag to publish a release: `git tag v1.2.0` and `git push origin v1.2.0`. The version is taken from the tag, and the installer is attached to the new release.
+- **Actions → Installer → Run workflow** builds a test installer without a release; it is attached to the run as an artifact.
 
 ## First start
 

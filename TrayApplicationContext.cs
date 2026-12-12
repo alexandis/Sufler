@@ -6,6 +6,7 @@ using System.Drawing;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using Sufler.Core;
@@ -28,6 +29,8 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private readonly Icon _icon;
     private readonly ToolStripMenuItem _enabledItem;
     private readonly ToolStripMenuItem _grammarItem;
+    private readonly EventWaitHandle _exitRequest = new(false, EventResetMode.AutoReset, Program.ExitEventName);
+    private readonly RegisteredWaitHandle _exitRequestWait;
     private AppSettings _settings;
     private SettingsForm? _settingsForm;
     private bool _downloading;
@@ -39,6 +42,15 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _dictionaries = new DictionaryManager(new DictionaryStore(AppPaths.DictionariesDir));
         // The popup handle doubles as the UI-thread dispatcher, so it must exist before the first hook event.
         _ = _popup.Handle;
+        // Lets the installer close the running instance cleanly before it replaces the files.
+        _exitRequestWait = ThreadPool.RegisterWaitForSingleObject
+        (
+            _exitRequest,
+            OnExitSignaled,
+            null,
+            Timeout.Infinite,
+            executeOnlyOnce: true
+        );
         _controller = new TypingController(settings, _dictionaries, _grammar, _popup);
         _controller.LanguageChanged += OnLanguageChanged;
         _grammar.StateChanged += UpdateTrayText;
@@ -77,6 +89,8 @@ internal sealed class TrayApplicationContext : ApplicationContext
     {
         if (disposing)
         {
+            _exitRequestWait.Unregister(null);
+            _exitRequest.Dispose();
             _controller.Dispose();
             _grammar.Dispose();
             _tray.Dispose();
@@ -322,6 +336,24 @@ internal sealed class TrayApplicationContext : ApplicationContext
     {
         Directory.CreateDirectory(AppPaths.DataRoot);
         Process.Start(new ProcessStartInfo("explorer.exe", $"\"{AppPaths.DataRoot}\"") { UseShellExecute = true });
+    }
+
+    private void OnExitSignaled(object? state, bool timedOut)
+    {
+        try
+        {
+            _popup.BeginInvoke(new Action(OnExitRequested));
+        }
+        catch (InvalidOperationException)
+        {
+            // The window is already gone, so the application is exiting anyway.
+        }
+    }
+
+    private void OnExitRequested()
+    {
+        Log.Info("Exit requested by another process");
+        OnExit(null, EventArgs.Empty);
     }
 
     private void OnExit(object? sender, EventArgs e)
