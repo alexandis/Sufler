@@ -85,7 +85,12 @@ try
     Assert (Test-Path $shortcut) 'Start menu shortcut created'
     Assert ((Get-SuflerCount) -eq 0) 'silent install does not start Sufler'
 
-    # The self-contained build must run without a .NET runtime installed system-wide.
+    # The CI machine has .NET installed, so prove independence from it by the build itself:
+    # a self-contained app carries its own runtime and never looks for a system-wide one.
+    $runtimeConfig = Get-Content (Join-Path $installDir 'Sufler.runtimeconfig.json') -Raw | ConvertFrom-Json
+    Assert ($null -ne $runtimeConfig.runtimeOptions.PSObject.Properties['includedFrameworks']) 'runtimeconfig declares bundled frameworks'
+    Assert ((Test-Path (Join-Path $installDir 'hostfxr.dll')) -and (Test-Path (Join-Path $installDir 'coreclr.dll'))) '.NET runtime files installed with the app'
+
     Start-Sufler
     $log = Get-Content $appLog -Raw
     Assert ($log -match 'Sufler [\d.]+ starting') 'Sufler writes its start line to the log'
